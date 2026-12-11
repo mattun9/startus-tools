@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ジャンプ計測</title>
+<meta name="theme-color" content="#0b6bcb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{
   --bg:#f4f6f8; --card:#fff; --ink:#1c2733; --sub:#5b6875; --line:#d9e0e6;
@@ -71,15 +74,51 @@ table{width:100%;border-collapse:collapse;margin-top:10px;font-variant-numeric:t
 th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;font-size:15px}
 td.n,th.n{text-align:right}
 td .x{min-height:32px;padding:2px 10px;font-weight:400}
+.tabs{display:flex;gap:8px;margin-top:12px}
+.tabs button{flex:1 1 0;font-size:16px}
+.tabs button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+#cam{width:100%;height:auto;display:block;background:#000;min-height:180px}
+#roiBox{position:absolute;border:2px solid #ffd43b;border-radius:4px;pointer-events:none;display:none}
+#liveMsg{position:absolute;left:0;right:0;top:0;padding:10px 8px;text-align:center;line-height:1.3;font-size:22px;font-weight:800;color:#fff;background:rgba(0,0,0,.55)}
+#liveMsg.go{background:rgba(43,138,62,.9);font-size:34px}
+#liveMsg.res{background:rgba(11,107,203,.92);font-size:46px}
 .hide{display:none}
 </style>
 </head>
 <body>
 <header>
   <p class="t">ジャンプ計測</p>
-  <p class="s">スロー動画から、垂直とびの高さを出します（動画はこの端末の中だけで読みます）</p>
+  <p class="s">垂直とびの高さを、カメラで出します（映像はこの端末の中だけで読みます）</p>
 </header>
 <main>
+
+<div class="tabs"><button id="tabLive">その場でとる</button><button id="tabFile">スロー動画から</button></div>
+
+<section class="card hide" id="liveCard">
+  <div class="stage"><video id="cam" playsinline muted autoplay></video><div id="roiBox"></div><div id="liveMsg">カメラをつけてください</div></div>
+  <div class="row" style="margin-top:10px">
+    <button class="primary" id="bCam" style="font-size:18px">カメラをつける</button>
+    <button id="bBg" disabled>床をおぼえる</button>
+  </div>
+  <p class="info" id="liveInfo"></p>
+  <div class="big" style="margin-top:8px"><span id="liveH">–</span><small>cm</small></div>
+  <p class="center sub" id="liveSub"></p>
+  <input id="liveName" type="text" placeholder="なまえ（ひらがな）" autocomplete="off" style="margin-top:8px">
+  <p class="sub">とぶたびに、下のメモに残ります。</p>
+  <details id="liveHow" open>
+    <summary>使いかた</summary>
+    <ol>
+      <li>スマホを動かないように置く。横から、<b>全身と足もと</b>が写るように</li>
+      <li>「カメラをつける」を押す</li>
+      <li><b>だれも写っていない状態で</b>「床をおぼえる」を押す</li>
+      <li>とぶ人が立って、止まる →「とんで！」と出たらとぶ</li>
+      <li>着地して1〜2秒で、高さが出る。そのまま次の人へ</li>
+    </ol>
+    <p class="sub">その場の数字は<b>めやす</b>です（カメラが1秒に30〜60コマのため）。記録として残す日は「スロー動画から」を使ってください。スマホが動いたら「床をおぼえる」を押し直します。</p>
+  </details>
+</section>
+
+<div id="fileMode">
 
 <section class="card">
   <label class="filebtn">動画をえらぶ<input id="fileInput" type="file" accept="video/*"></label>
@@ -168,6 +207,8 @@ td .x{min-height:32px;padding:2px 10px;font-weight:400}
   </div>
 </section>
 
+</div>
+
 <section class="card hide" id="logCard">
   <p class="lead">メモ</p>
   <table><thead><tr><th>なまえ</th><th class="n">高さ</th><th class="n">空中</th><th></th></tr></thead><tbody id="logBody"></tbody></table>
@@ -178,7 +219,7 @@ td .x{min-height:32px;padding:2px 10px;font-weight:400}
 </main>
 <script>
 "use strict";
-const VERSION = "2026-12-11a";
+const VERSION = "2026-12-11c";
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
 const video = $("video");
@@ -380,12 +421,13 @@ async function getLandmarker(){
     minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.3 });
   return landmarker;
 }
+let SRC = video;                 // いま読んでいる映像（動画ファイル、またはカメラ）
 const work = document.createElement("canvas"), wctx = work.getContext("2d", { willReadFrequently: true });
 // 動画の (sx,sy) から一辺 sw×sh の範囲を切り出して骨格を読み、動画の画素にもどして返す
 function poseIn(sx, sy, sw, sh, outW){
   const sc = Math.min(1, outW / Math.max(sw, sh)); work.width = Math.max(2, Math.round(sw * sc)); work.height = Math.max(2, Math.round(sh * sc));
   wctx.fillStyle = "#000"; wctx.fillRect(0, 0, work.width, work.height);
-  wctx.drawImage(video, sx, sy, sw, sh, 0, 0, work.width, work.height);
+  wctx.drawImage(SRC, sx, sy, sw, sh, 0, 0, work.width, work.height);
   let res; try { res = landmarker.detect(work); } catch(e){ return null; }
   const L = res && res.landmarks && res.landmarks[0]; if(!L) return null;
   const X = k => sx + L[k].x * sw, Y = k => sy + L[k].y * sh, V = k => L[k].visibility == null ? 1 : L[k].visibility;
@@ -394,7 +436,7 @@ function poseIn(sx, sy, sw, sh, outW){
            toeX: (X(31) + X(32)) / 2, toeY: Math.max(Y(31), Y(32)), heelX: (X(29) + X(30)) / 2,
            vis: (V(27) + V(28) + V(29) + V(30) + V(31) + V(32)) / 6 };
 }
-const poseFull = () => poseIn(0, 0, video.videoWidth, video.videoHeight, 640);
+const poseFull = () => poseIn(0, 0, SRC.videoWidth, SRC.videoHeight, 640);
 const poseAt = (cx, cy, H) => { const s = 2.1 * H; return poseIn(cx - s / 2, cy - s / 2, s, s, 640); };
 
 // ---- 足と床のあいだの「すきま」を見る（床すれすれに光の線を通す測定器と同じ考え方）
@@ -537,6 +579,173 @@ async function aiFind(){
   }
 }
 
+// ---------------------------------------------------------------- その場モード（カメラをつけたまま測る）
+// 考え方は動画のときと同じ「足と床のすきま」。ちがう所は3つ。
+//   ・「だれもいない床」の見本は、はじめに撮っておく（床をおぼえる）
+//   ・カメラは1秒に30〜60コマしかないので、コマの番号でなく、コマごとの時刻で計算する
+//   ・すきまの広がり方に、放物線（重力で決まる形）を当てて、コマとコマの間の時刻まで読む
+const cam = $("cam");
+const live = { on: false, state: "off", fps: 0, dets: [], lastPose: -1, roi: null, t: [], g: [], results: [], stamps: [] };
+const bgCv = document.createElement("canvas"), bgx = bgCv.getContext("2d", { willReadFrequently: true });
+const lcv = document.createElement("canvas"), lcx = lcv.getContext("2d", { willReadFrequently: true });
+function grabScaled(src, r){
+  if(lcv.width !== r.ow || lcv.height !== r.oh){ lcv.width = r.ow; lcv.height = r.oh; }
+  lcx.fillStyle = "#000"; lcx.fillRect(0, 0, r.ow, r.oh); lcx.drawImage(src, r.X, r.Y, r.W, r.Hh, 0, 0, r.ow, r.oh);
+  return lcx.getImageData(0, 0, r.ow, r.oh).data;
+}
+function liveMsg(text, cls){ const m = $("liveMsg"); m.textContent = text; m.className = cls || ""; }
+function captureBg(){ bgCv.width = SRC.videoWidth; bgCv.height = SRC.videoHeight; bgx.drawImage(SRC, 0, 0); live.bg = true; }
+let actx = null;
+function beep(f, ms){ try { if(!actx) return; const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = f; g.gain.value = 0.15; o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + ms / 1000); } catch(e){} }
+
+// 立っている人の足もとに、見る範囲を決める。床の見本とくらべて、くつの下の線（yF）としきいを出す
+function lockROI(p, H){
+  const mw = Math.max(4, Math.round(0.05 * H)), xa = Math.min(p.toeX, p.heelX), xb = Math.max(p.toeX, p.heelX), pad = Math.max(0.15 * H, (0.36 * H - (xb - xa)) / 2);
+  const r = { X: Math.round(xa - pad) - mw, W: Math.round(xb - xa + 2 * pad) + 2 * mw, Y: Math.round(p.low - 0.32 * H), Hh: Math.round(0.38 * H), H };
+  const sc = Math.min(1, 200 / r.W); r.sc = sc; r.ow = Math.max(8, Math.round(r.W * sc)); r.oh = Math.max(8, Math.round(r.Hh * sc));
+  r.mw = Math.max(2, Math.round(mw * sc)); r.zone = Math.round(0.24 * H * sc); r.minW = Math.max(3, Math.round(0.03 * H * sc));
+  r.E = grabScaled(bgCv, r).slice(); const D0 = grabScaled(SRC, r);
+  const fl = Math.round(0.32 * H * sc), ds = [];
+  for(let y = Math.max(0, fl - Math.round(0.09 * H * sc)); y < Math.min(r.oh, fl + 2); y++) for(let x = r.mw; x < r.ow - r.mw; x++){ const i = (y * r.ow + x) * 4; ds.push(Math.abs(D0[i] - r.E[i]) + Math.abs(D0[i + 1] - r.E[i + 1]) + Math.abs(D0[i + 2] - r.E[i + 2])); }
+  r.tau3 = clamp(0.35 * pct(ds, 0.8), 30, 200);
+  const fg = rowsOf(D0, r.E, r.ow, r.oh, r.mw, r.tau3);
+  r.yF = null; for(let y = r.oh - 1; y >= 3; y--) if(fg[y] >= r.minW && fg[y - 1] >= r.minW && fg[y - 2] >= r.minW){ r.yF = y; break; }
+  if(r.yF == null || r.yF < fl - Math.round(0.08 * H * sc)) return null;          // くつが見えない（床の見本が古い・くつと床の色が近い）
+  r.zone = Math.min(r.zone, r.yF);
+  return r;
+}
+function liveGap(){
+  const r = live.roi, fg = rowsOf(grabScaled(SRC, r), r.E, r.ow, r.oh, r.mw, r.tau3);
+  let best = 0, run = 0; for(let y = r.yF; y >= r.yF - r.zone; y--){ if(fg[y] < r.minW){ run++; if(run > best) best = run; } else run = 0; }
+  return best;
+}
+// すきまの列から、空中にいた時間を出す。
+//   離地の直後：すきま ＝ c × τ × (T − τ)（τ＝離地からの時間、T＝空中の時間。重力で決まる放物線）
+//   離地の時刻 t0 を少しずつ動かして、いちばん合う所をさがす。着地は時間を逆にして同じ
+function flightTime(t, g, iA, iB, L1, open, zone){
+  const n = t.length, after = []; for(let i = iB; i < n; i++) if(t[i] >= t[iB] + 0.04) after.push(g[i]);
+  const L2 = after.length ? median(after) : g[n - 1], m2 = Math.max(2, open - L1), sat = 0.85 * zone;
+  let jB = Math.min(iB, n - 2); while(jB > iA && g[jB] - L2 <= m2) jB--;           // jB＝空中にいる最後のコマ
+  if(jB <= iA) return null;
+  let t0 = (t[iA - 1] + t[iA]) / 2, t1 = (t[jB] + t[jB + 1]) / 2; const used = { to: 0, ld: 0 };
+  const fit = (idx, L, lo, hi, T, sign, tRef) => {       // idx＝使うコマ（閉じている1コマ＋開いているコマ）。sign=+1 離地／-1 着地
+    const open2 = idx.filter(i => g[i] - L > 1).length; if(open2 < 2) return null;
+    let best = null;
+    for(let s = 0; s <= 200; s++){
+      const te = lo + (hi - lo) * s / 200; let suu = 0, suy = 0; const U = [], Yv = [];
+      for(const i of idx){ const tau = sign * (t[i] - te), u = tau > 0 ? tau * Math.max(0, T - tau) : 0, y = Math.max(0, g[i] - L); U.push(u); Yv.push(y); suu += u * u; suy += u * y; }
+      if(suu <= 0) continue; const c = suy / suu; let res = 0; for(let k = 0; k < U.length; k++) res += (Yv[k] - c * U[k]) ** 2;
+      if(!best || res < best[0]) best = [res, te];
+    }
+    return best ? best[1] : null;
+  };
+  for(let it = 0; it < 3; it++){
+    const T = Math.max(0.1, t1 - t0);
+    const iT = [iA - 1]; for(let i = iA; i <= jB && iT.length < 7 && g[i] - L1 < sat && t[i] - t[iA] < 0.45 * T; i++) iT.push(i);
+    const iL = [jB + 1]; for(let i = jB; i >= iA && iL.length < 7 && g[i] - L2 < sat && t[jB] - t[i] < 0.45 * T; i--) iL.push(i);
+    const dtA = t[iA] - t[iA - 1], dtB = t[jB + 1] - t[jB];
+    const a = fit(iT, L1, t[iA - 1] - 0.25 * dtA, t[iA], T, +1), b = fit(iL, L2, t[jB], t[jB + 1] + 0.25 * dtB, T, -1);
+    if(a != null){ t0 = a; used.to = iT.length - 1; } if(b != null){ t1 = b; used.ld = iL.length - 1; }
+  }
+  return { T: t1 - t0, t0, t1, L1, L2, used, frames: jB - iA + 1, dt: (t[jB] - t[iA]) / Math.max(1, jB - iA) };
+}
+function liveReset(msg){ live.state = "wait"; live.dets = []; live.roi = null; $("roiBox").style.display = "none"; liveMsg(msg || "ここに立って、止まってね"); }
+function showRoi(){
+  const r = live.roi, b = $("roiBox"), W = SRC.videoWidth, H = SRC.videoHeight;
+  b.style.left = (r.X / W * 100) + "%"; b.style.top = (r.Y / H * 100) + "%"; b.style.width = (r.W / W * 100) + "%"; b.style.height = (r.Hh / H * 100) + "%"; b.style.display = SRC === cam ? "block" : "none";
+}
+// カメラの1コマごとに呼ばれる。t＝そのコマの時刻（秒）
+function onLiveFrame(t){
+  const L = live;
+  if(L.state === "wait"){
+    if(t - L.lastPose < 0.3) return; L.lastPose = t;
+    const p = poseFull();
+    if(!p || p.vis < 0.5 || (p.low - p.top) < 0.25 * SRC.videoHeight){ L.dets = []; liveMsg("ここに立って、止まってね"); return; }
+    const H = (p.low - p.top) * 1.08, q = L.dets.length ? L.dets[L.dets.length - 1] : null;
+    L.dets.push({ t, p });
+    if(!q || t - q.t > 1 || Math.abs(q.p.low - p.low) > 0.015 * H || Math.abs(q.p.footX - p.footX) > 0.02 * H){ liveMsg("そのまま止まって…"); return; }
+    const r = lockROI(p, H);
+    if(!r){ liveMsg("足もとが見えません。床をおぼえ直してください"); L.dets = []; return; }
+    L.roi = r; L.t = []; L.g = []; L.readyAt = t; L.L1 = null; L.cnt = 0; L.state = "ready"; showRoi(); liveMsg("そのまま…");
+    return;
+  }
+  if(L.state === "ready" || L.state === "air" || L.state === "landed"){
+    const g = liveGap(), i = L.t.length; L.t.push(t); L.g.push(g);
+    if(L.state === "ready"){
+      if(L.L1 == null){
+        if(t - L.readyAt >= 0.25 && i >= 3){ const g0 = L.g.slice(); L.L1 = median(g0); L.open = L.L1 + Math.max(2, Math.max(...g0) - Math.min(...g0) + 1); L.closed = g0.slice(-12); liveMsg("とんで！", "go"); beep(880, 120); }
+        return;
+      }
+      if(g > L.open){ if(++L.cnt >= 2){ L.state = "air"; L.iA = i - 1; L.peak = Math.max(g, L.g[i - 1]); L.stable = null; liveMsg("…", "go"); } }
+      else { L.cnt = 0; L.closed.push(g); if(L.closed.length > 12) L.closed.shift(); L.L1 = median(L.closed); L.open = L.L1 + Math.max(2, Math.max(...L.closed) - Math.min(...L.closed) + 1); }
+      if(L.state === "ready" && t - L.readyAt > 20) liveReset();
+      return;
+    }
+    if(L.state === "air"){
+      L.peak = Math.max(L.peak, g);
+      if(t - L.t[L.iA] > 1.3){ liveReset("もういちど、立って止まってね"); return; }
+      const low = g <= L.L1 + Math.max(L.open - L.L1, 0.3 * (L.peak - L.L1)) && Math.abs(g - L.g[i - 1]) <= 1;
+      if(!low){ L.stable = null; return; }
+      if(L.stable == null) L.stable = i - 1;
+      if(t - L.t[L.stable] >= 0.06){ L.iB = L.stable; L.state = "landed"; }
+      return;
+    }
+    if(t - L.t[L.iB] < 0.25) return;
+    const r = flightTime(L.t, L.g, L.iA, L.iB, L.L1, L.open, L.roi.zone);
+    L.last = { r, t: L.t.slice(), g: L.g.slice(), iA: L.iA, iB: L.iB, L1: L.L1, open: L.open, zone: L.roi.zone };
+    if(r && r.T >= 0.2 && r.T <= 1.2){
+      const h = heightCm(r.T); L.results.push({ T: r.T, h, frames: r.frames, dt: r.dt, used: r.used });
+      liveMsg(h.toFixed(1) + " cm", "res"); beep(1320, 200);
+      $("liveH").textContent = h.toFixed(1);
+      $("liveSub").textContent = `空中にいた時間 ${r.T.toFixed(3)} 秒（めやす・カメラは1秒に約${Math.round(1 / r.dt)}コマ）`;
+      log.push({ name: $("liveName").value.trim(), h: +h.toFixed(1), T: +r.T.toFixed(3), src: "live", at: new Date().toISOString() }); saveLog(); renderLog();
+    } else liveMsg("読めませんでした。もういちど");
+    L.state = "show"; L.showUntil = t + 1.6; $("roiBox").style.display = "none";
+    return;
+  }
+  if(L.state === "show" && t >= L.showUntil) liveReset();
+}
+async function camStart(){
+  if(live.on) return;
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch(e){}
+  $("bCam").disabled = true;
+  try {
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("このブラウザではカメラが使えません（https のページで開いてください）");
+    liveMsg("カメラをつけています…");
+    const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+    cam.srcObject = st; await cam.play();
+    liveMsg("AIを読み込んでいます（はじめての時だけ・少し待ちます）…");
+    await getLandmarker();
+    SRC = cam; live.on = true; live.state = "needbg"; live.bg = false; live.stamps = [];
+    $("bBg").disabled = false; $("bCam").textContent = "カメラを止める"; $("liveHow").open = false;
+    liveMsg("だれも写っていない状態で「床をおぼえる」を押してください");
+    try { if(navigator.wakeLock) live.wake = await navigator.wakeLock.request("screen"); } catch(e){}
+    const onFrame = tt => { live.stamps.push(tt); if(live.stamps.length > 40) live.stamps.shift(); try { onLiveFrame(tt); } catch(e){ console.error(e); liveReset(); } };
+    if(cam.requestVideoFrameCallback){ const cb = (now, meta) => { if(!live.on) return; onFrame(meta.mediaTime); cam.requestVideoFrameCallback(cb); }; cam.requestVideoFrameCallback(cb); }
+    else { let lastT = -1; const cb = () => { if(!live.on) return; if(cam.currentTime !== lastT){ lastT = cam.currentTime; onFrame(performance.now() / 1000); } requestAnimationFrame(cb); }; requestAnimationFrame(cb); }
+    live.infoTimer = setInterval(() => { const s = live.stamps; if(s.length > 10){ const d = []; for(let i = 1; i < s.length; i++) d.push(s[i] - s[i - 1]); live.fps = 1 / median(d); $("liveInfo").textContent = `カメラ：1秒に約${Math.round(live.fps)}コマ・${cam.videoWidth}×${cam.videoHeight}`; } }, 1500);
+  } catch(e){
+    liveMsg("カメラが使えませんでした"); $("liveInfo").textContent = String(e && e.message ? e.message : e);
+  } finally { $("bCam").disabled = false; }
+}
+function camStop(){
+  live.on = false; live.state = "off"; clearInterval(live.infoTimer);
+  try { if(cam.srcObject) cam.srcObject.getTracks().forEach(tr => tr.stop()); } catch(e){} cam.srcObject = null; SRC = video;
+  try { if(live.wake) live.wake.release(); } catch(e){}
+  $("bBg").disabled = true; $("bCam").textContent = "カメラをつける"; $("roiBox").style.display = "none"; liveMsg("カメラをつけてください");
+}
+function setTab(which){
+  const isLive = which === "live";
+  $("tabLive").classList.toggle("on", isLive); $("tabFile").classList.toggle("on", !isLive);
+  $("liveCard").classList.toggle("hide", !isLive); $("fileMode").classList.toggle("hide", isLive);
+  if(!isLive && live.on) camStop();
+  try { localStorage.setItem("jumpTab", which); } catch(e){}
+}
+$("tabLive").addEventListener("click", () => { if(!busy) setTab("live"); });
+$("tabFile").addEventListener("click", () => setTab("file"));
+$("bCam").addEventListener("click", () => { if(live.on) camStop(); else camStart(); });
+$("bBg").addEventListener("click", () => { if(!live.on) return; captureBg(); beep(660, 100); liveReset(); });
+
 // ---------------------------------------------------------------- メモ
 function saveLog(){ try { localStorage.setItem("jumpLog", JSON.stringify(log)); } catch(e){} }
 function renderLog(){
@@ -594,8 +803,33 @@ $("bClear").addEventListener("click", () => { if(confirm("メモをぜんぶ消�
 
 try { const m = localStorage.getItem("jumpMode"); if(m) $("modeSel").value = m; log = JSON.parse(localStorage.getItem("jumpLog") || "[]"); } catch(e){ log = []; }
 renderLog();
+{ let tab = "live"; try { tab = localStorage.getItem("jumpTab") || "live"; } catch(e){} if(Q.get("src")) tab = "file"; if(Q.get("tab")) tab = Q.get("tab"); setTab(tab); }
+
+// ホーム画面に置けるようにする（https のときだけ）。共有シートから受け取った動画があれば、それを読み込む
+(async () => {
+  if(!("serviceWorker" in navigator) || !/^https:$/.test(location.protocol) && location.hostname !== "127.0.0.1" && location.hostname !== "localhost") return;
+  try { await navigator.serviceWorker.register("sw.js"); } catch(e){ return; }
+  if(!Q.get("shared")) return;
+  try {
+    const cache = await caches.open("jump-shared"), res = await cache.match("/__shared__/file"), meta = await cache.match("/__shared__/meta");
+    history.replaceState(null, "", location.pathname);
+    if(!res) return;
+    const blob = await res.blob(), m = meta ? await meta.json() : {};
+    await cache.delete("/__shared__/file"); await cache.delete("/__shared__/meta");
+    setTab("file"); await loadVideo(URL.createObjectURL(blob), m.name || "共有された動画");
+  } catch(e){ console.error(e); }
+})();
+
+// その場モードの動作確認：動画を「カメラ」のかわりに1コマずつ流す（every コマおき・phase コマ目から・bg コマ目を床の見本に）
+async function simLive(every, bgN, phase){
+  await getLandmarker(); SRC = video; await seekFrame(bgN); captureBg();
+  live.on = true; live.results = []; liveReset();
+  for(let n = phase; n < nFrames; n += every){ await seekFrame(n); onLiveFrame(n * realDt()); }
+  live.on = false; return live.results;
+}
 
 // 動作確認用：?src=動画のURL&mode=240|120|real&auto=1
+window.__live = live; window.__simLive = simLive; window.__flightTime = flightTime;
 window.__jump = { state: () => ({ frameDt, m0, nFrames, cur, mode: mode(), jumps: jumps.map(j => Object.assign({}, j, { r: calc(j) })) }), seekFrame, show, aiFind, VERSION };
 if(Q.get("src")){
   (async () => {
@@ -603,6 +837,7 @@ if(Q.get("src")){
       const blob = await (await fetch(Q.get("src"))).blob();         // 端末の中のかたまりにしてから読む（コマ送りができないサーバーがあるため）
       await loadVideo(URL.createObjectURL(blob), Q.get("src"));
       if(Q.get("auto")) await aiFind();
+      if(Q.get("sim")) window.__simResults = await simLive(+Q.get("sim"), +(Q.get("bg") || 0), +(Q.get("phase") || 0));
     } catch(e){ window.__error = String(e && e.stack || e); }
     window.__done = true;
   })();
